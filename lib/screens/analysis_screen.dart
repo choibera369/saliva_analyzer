@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../models/ph_result.dart';
+import '../services/ph_server.dart';
 import 'results_screen.dart';
 
 class AnalysisScreen extends StatefulWidget {
@@ -23,6 +24,7 @@ class _AnalysisScreenState extends State<AnalysisScreen>
   static const int _durationSeconds = 5;
   int _elapsed = 0;
   late Timer _timer;
+  StreamSubscription<double>? _phSubscription;
 
   final List<String> _steps = [
     'Inicializando sensor...',
@@ -49,7 +51,7 @@ class _AnalysisScreenState extends State<AnalysisScreen>
     _progressController = AnimationController(
       vsync: this,
       duration: const Duration(seconds: _durationSeconds),
-    )..forward();
+    )..repeat();
 
     _pulseAnimation = Tween<double>(begin: 0.85, end: 1.0).animate(
       CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
@@ -57,16 +59,23 @@ class _AnalysisScreenState extends State<AnalysisScreen>
 
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) return;
-      setState(() => _elapsed++);
-      if (_elapsed >= _durationSeconds) {
-        t.cancel();
-        _navigateToResults();
-      }
+      setState(() {
+        if (_elapsed < _steps.length - 1) _elapsed++;
+      });
     });
+
+    _phSubscription = PhServer().phStream.listen(_onPhReceived);
   }
 
-  void _navigateToResults() {
-    final result = PhResult.mock(widget.patientName);
+  void _onPhReceived(double ph) {
+    _phSubscription?.cancel();
+    _timer.cancel();
+    if (!mounted) return;
+    final result = PhResult(
+      value: ph,
+      patientName: widget.patientName,
+      timestamp: DateTime.now(),
+    );
     Navigator.pushReplacement(
       context,
       PageRouteBuilder(
@@ -81,6 +90,7 @@ class _AnalysisScreenState extends State<AnalysisScreen>
 
   @override
   void dispose() {
+    _phSubscription?.cancel();
     _rotateController.dispose();
     _pulseController.dispose();
     _progressController.dispose();
@@ -91,7 +101,6 @@ class _AnalysisScreenState extends State<AnalysisScreen>
   @override
   Widget build(BuildContext context) {
     final stepIndex = (_elapsed).clamp(0, _steps.length - 1);
-    final progress = _elapsed / _durationSeconds;
 
     return Scaffold(
       body: SafeArea(
@@ -103,9 +112,9 @@ class _AnalysisScreenState extends State<AnalysisScreen>
               const Spacer(flex: 2),
               _buildPatientChip(),
               const SizedBox(height: 56),
-              _buildAnimatedIndicator(progress),
+              _buildAnimatedIndicator(),
               const SizedBox(height: 48),
-              _buildProgressBar(progress),
+              _buildProgressBar(),
               const SizedBox(height: 24),
               _buildStepText(_steps[stepIndex]),
               const Spacer(flex: 3),
@@ -142,7 +151,7 @@ class _AnalysisScreenState extends State<AnalysisScreen>
     );
   }
 
-  Widget _buildAnimatedIndicator(double progress) {
+  Widget _buildAnimatedIndicator() {
     return Stack(
       alignment: Alignment.center,
       children: [
@@ -227,7 +236,7 @@ class _AnalysisScreenState extends State<AnalysisScreen>
     );
   }
 
-  Widget _buildProgressBar(double progress) {
+  Widget _buildProgressBar() {
     return Column(
       children: [
         Row(
@@ -241,9 +250,9 @@ class _AnalysisScreenState extends State<AnalysisScreen>
                 letterSpacing: 0.5,
               ),
             ),
-            Text(
-              '${(_elapsed * 20).clamp(0, 100)}%',
-              style: const TextStyle(
+            const Text(
+              'Esperando ESP32...',
+              style: TextStyle(
                 color: Color(0xFF00BCD4),
                 fontSize: 13,
                 fontWeight: FontWeight.w600,
